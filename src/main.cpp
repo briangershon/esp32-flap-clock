@@ -166,7 +166,7 @@ ClockFace clockFace(time_t now) {
 
 void startShow() {
     if (displayReady && timeIsValid() && !flapDisplay.showing()) {
-        flapDisplay.playShow(clockFace(time(nullptr)));
+        flapDisplay.playShow(clockFace(time(nullptr)), true);
     }
 }
 

@@ -415,6 +415,10 @@ void FlapDisplay::drawSeparator(const char* period) {
 }
 
 void FlapDisplay::show(const ClockFace& face) {
+    if (sweeping_) {  // The show ends on the new face instead.
+        face_ = face;
+        return;
+    }
     const unsigned long now = millis();
     unsigned long delayBeforeStart = 0;
     // Start from the right, where a clock's fastest wheel is.
@@ -433,15 +437,24 @@ void FlapDisplay::show(const ClockFace& face) {
     drawSeparator(face.pm ? "PM" : "AM");
 }
 
-void FlapDisplay::playShow(const ClockFace& face) {
+void FlapDisplay::playShow(const ClockFace& face, bool sweepFirst) {
+    face_ = face;
+    sweeping_ = sweepFirst;
+    spinFromBlank();
+}
+
+void FlapDisplay::spinFromBlank() {
     constexpr size_t count = largeCount + smallCount;
     const unsigned long now = millis();
     spinStartsAt_ = now + count * showStagger + flipDuration + showPause;
     for (size_t index = 0; index < count; ++index) {
         auto& flap = flaps_[index];
         const bool isLarge = index < largeCount;
-        const size_t position = isLarge ? index : index - largeCount;
-        flap.target = isLarge ? face.time[position] : face.date[position];
+        if (sweeping_) {
+            flap.target = flap.showReel[strlen(flap.showReel) - 1];
+        } else {
+            flap.target = isLarge ? face_.time[index] : face_.date[index - largeCount];
+        }
         // Spin from blank to the target and stop the first time it comes up. A reel that starts
         // with a blank needs one step fewer, because the flap already shows it.
         const char* found = strchr(flap.showReel, flap.target);
@@ -451,10 +464,25 @@ void FlapDisplay::playShow(const ClockFace& face) {
             startNextTurn(flap, now + index * showStagger);
         }
     }
-    drawSeparator(face.pm ? "PM" : "AM");
+    if (!sweeping_) {
+        drawSeparator(face_.pm ? "PM" : "AM");
+    }
+}
+
+bool FlapDisplay::sweepFinished() const {
+    const unsigned long now = millis();
+    for (const auto& flap : flaps_) {
+        if (flap.moving || now - flap.landedAt < showPause) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool FlapDisplay::showing() const {
+    if (sweeping_) {
+        return true;
+    }
     for (const auto& flap : flaps_) {
         if (flap.clearing || flap.stepsLeft > 0) {
             return true;
@@ -517,6 +545,10 @@ int FlapDisplay::update() {
         // A flap that turns again right away has no time to rebound.
         flap.settling = !flap.moving || static_cast<long>(flap.startsAt - now) > 0;
         flap.landedAt = now;
+    }
+    if (sweeping_ && sweepFinished()) {
+        sweeping_ = false;
+        spinFromBlank();
     }
     return landed;
 }

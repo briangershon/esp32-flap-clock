@@ -17,8 +17,9 @@ public:
     bool begin();
     void show(const ClockFace& face);
     // Turns every flap to blank, then spins each one forward until it first reaches its
-    // character on the face.
-    void playShow(const ClockFace& face);
+    // character on the face. With sweepFirst, the flaps first spin from blank to the last
+    // character on their reels.
+    void playShow(const ClockFace& face, bool sweepFirst = false);
     bool showing() const;
     // Draws flaps that are moving. Returns how many audible flaps landed: the large ones,
     // plus the small ones during a show.
@@ -79,6 +80,8 @@ private:
     static char nextOnReel(const Flap& flap);
     static char nextInShow(const Flap& flap);
     void startNextTurn(Flap& flap, unsigned long now);
+    void spinFromBlank();
+    bool sweepFinished() const;
     // The halves differ only while two leaves are falling.
     void drawFlap(const Flap& flap, const Turn& upper, const Turn& lower);
     void drawFlap(const Flap& flap, const Turn& turn) { drawFlap(flap, turn, turn); }
@@ -93,4 +96,6 @@ private:
     uint16_t* scratch_ = nullptr;
     const char* period_ = nullptr;
     unsigned long spinStartsAt_ = 0;
+    ClockFace face_{};  // What the show ends on.
+    bool sweeping_ = false;  // Spinning to the ends of the reels, before the face.
 };
