@@ -211,7 +211,7 @@ void updateClock() {
             displayedMinute = now / 60;
             const ClockFace face = clockFace(now);
             const bool onTheHour = face.time[2] == '0' && face.time[3] == '0';
-            if (onTheHour && !firstFace && !flapDisplay.showing()) {
+            if ((firstFace || onTheHour) && !flapDisplay.showing()) {
                 flapDisplay.playShow(face);
             } else {
                 flapDisplay.show(face);
