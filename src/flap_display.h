@@ -2,9 +2,11 @@
 
 #include <M5Unified.h>
 
+constexpr size_t rowLength = 10;  // Small flaps below the time.
+
 struct ClockFace {
     char time[4];  // Hour tens (or a space), hour ones, minute tens, minute ones.
-    char date[8];  // Weekday, month and day, such as "WEDDEC30".
+    char row[rowLength];  // The date, such as "WED DEC 30", a message or the weather.
     bool pm;
 };
 
@@ -15,14 +17,15 @@ public:
 
     // Renders every flap image into PSRAM. Returns false if memory runs out.
     bool begin();
-    void show(const ClockFace& face);
+    // The small flaps turn silently unless audibleRow is set.
+    void show(const ClockFace& face, bool audibleRow = false);
     // Turns every flap to blank, then spins each one forward until it first reaches its
-    // character on the face. With sweepFirst, the flaps first spin from blank to the last
+    // character on the face, whose row must be a date. With sweepFirst, the flaps first spin from blank to the last
     // character on their reels.
     void playShow(const ClockFace& face, bool sweepFirst = false);
     bool showing() const;
     // Draws flaps that are moving. Returns how many audible flaps landed: the large ones,
-    // plus the small ones during a show.
+    // plus the small ones during a show or when the row is audible.
     int update();
 
 private:
@@ -72,7 +75,7 @@ private:
     };
 
     static constexpr size_t largeCount = 4;
-    static constexpr size_t smallCount = 8;
+    static constexpr size_t smallCount = rowLength;
 
     bool renderDeck(Deck& deck, const lgfx::IFont& font, float scaleX, float scaleY, float capHeight);
     static void renderWell(Deck& deck);
@@ -90,12 +93,13 @@ private:
     void drawSeparator(const char* period);
 
     Deck large_{68, 138, 2, 2, 4, 3, 6, " 0123456789", nullptr, nullptr, nullptr};
-    Deck small_{28, 46, 1, 1, 3, 2, 3, " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    Deck small_{28, 46, 1, 1, 3, 2, 3, " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-",
                 nullptr, nullptr, nullptr};
     Flap flaps_[largeCount + smallCount]{};
     uint16_t* scratch_ = nullptr;
     const char* period_ = nullptr;
     unsigned long spinStartsAt_ = 0;
     ClockFace face_{};  // What the show ends on.
+    bool rowAudible_ = false;
     bool sweeping_ = false;  // Spinning to the ends of the reels, before the face.
 };

@@ -2,16 +2,10 @@
 
 #include <M5Unified.h>
 #include <Preferences.h>
-#include <WiFi.h>
 #include <esp_sntp.h>
 #include <time.h>
 
-#if __has_include("wifi_config.local.h")
-#include "wifi_config.local.h"
-#else
-constexpr char wifiSsid[] = "";
-constexpr char wifiPassword[] = "";
-#endif
+#include "wifi_link.h"
 
 namespace {
 // POSIX time zone for US Pacific time, including daylight saving.
@@ -38,7 +32,7 @@ void onTimeReceived(timeval*) {
 }
 
 bool syncIsDue() {
-    if (!wifiSsid[0]) {
+    if (!wifiConfigured()) {
         return false;
     }
     if (attempted && millis() - attemptEndedAt < (valid ? retryWithTime : retryWithoutTime)) {
@@ -50,12 +44,9 @@ bool syncIsDue() {
 
 void endAttempt() {
     sntp_stop();
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_OFF);
     phase = Phase::idle;
     attempted = true;
     attemptEndedAt = millis();
-    Serial.println("Wi-Fi off");
 }
 
 void saveTime() {
@@ -85,21 +76,18 @@ void beginTimeSync() {
             !M5.Rtc.getVoltLow() && time(nullptr) >= lastSync;
     Serial.printf("RTC time %s\n", valid ? "loaded" : "not set");
     sntp_set_time_sync_notification_cb(onTimeReceived);
-    WiFi.persistent(false);
 }
 
 void updateTimeSync() {
     if (phase == Phase::idle) {
         if (syncIsDue()) {
-            Serial.println("Connecting to Wi-Fi to set the time");
+            Serial.println("Setting the time over Wi-Fi");
             attemptStartedAt = millis();
             phase = Phase::connecting;
-            WiFi.mode(WIFI_STA);
-            WiFi.begin(wifiSsid, wifiPassword);
         }
         return;
     }
-    if (phase == Phase::connecting && WiFi.isConnected()) {
+    if (phase == Phase::connecting && wifiConnected()) {
         timeReceived = false;
         phase = Phase::waitingForTime;
         configTzTime(timeZone, timeServer);
@@ -113,6 +101,10 @@ void updateTimeSync() {
     }
 }
 
+bool timeSyncNeedsWifi() {
+    return phase != Phase::idle;
+}
+
 bool timeIsValid() {
     return valid;
 }
@@ -121,7 +113,7 @@ const char* timeSyncStatus() {
     if (valid) {
         return "";
     }
-    if (!wifiSsid[0]) {
+    if (!wifiConfigured()) {
         return "Wi-Fi not configured";
     }
     switch (phase) {

@@ -226,12 +226,15 @@ bool FlapDisplay::begin() {
                          ' ', ' ', ' ', ' ', false, 0, false, 0, false, ' ', 0, false, 0};
     }
     static constexpr const char* letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    int x = 28;
+    // Weekday, blank, month, blank and day. The blanks stay still during a show.
+    static constexpr const char* rowReels[] = {letters, letters, letters, " ", letters,
+                                               letters, letters, " ", " 123", "0123456789"};
+    static_assert(sizeof(rowReels) / sizeof(rowReels[0]) == smallCount, "One reel for each small flap");
+    int x = (M5.Display.width() - int(smallCount) * small_.cellWidth()) / 2;
     for (size_t index = 0; index < smallCount; ++index) {
-        const char* showReel = index < 6 ? letters : index == 6 ? " 123" : "0123456789";
-        flaps_[largeCount + index] = {&small_, nullptr, showReel, x, smallTop,
+        flaps_[largeCount + index] = {&small_, nullptr, rowReels[index], x, smallTop,
                                       ' ', ' ', ' ', ' ', false, 0, false, 0, false, ' ', 0, false, 0};
-        x += small_.cellWidth() + ((index == 2 || index == 5) ? 12 : 0);
+        x += small_.cellWidth();
     }
 
     for (int y = top; y < bottom; ++y) {
@@ -414,7 +417,8 @@ void FlapDisplay::drawSeparator(const char* period) {
     display.drawString(period, separatorX, cardBottom - 9);
 }
 
-void FlapDisplay::show(const ClockFace& face) {
+void FlapDisplay::show(const ClockFace& face, bool audibleRow) {
+    rowAudible_ = audibleRow;
     if (sweeping_) {  // The show ends on the new face instead.
         face_ = face;
         return;
@@ -426,7 +430,7 @@ void FlapDisplay::show(const ClockFace& face) {
         const bool isLarge = step < largeCount;
         const size_t position = isLarge ? largeCount - 1 - step : step - largeCount;
         auto& flap = flaps_[isLarge ? position : step];
-        flap.target = isLarge ? face.time[position] : face.date[position];
+        flap.target = isLarge ? face.time[position] : face.row[position];
         if (!flap.moving && flap.current != flap.target) {
             flap.next = nextOnReel(flap);
             flap.startsAt = now + delayBeforeStart;
@@ -453,7 +457,7 @@ void FlapDisplay::spinFromBlank() {
         if (sweeping_) {
             flap.target = flap.showReel[strlen(flap.showReel) - 1];
         } else {
-            flap.target = isLarge ? face_.time[index] : face_.date[index - largeCount];
+            flap.target = isLarge ? face_.time[index] : face_.row[index - largeCount];
         }
         // Spin from blank to the target and stop the first time it comes up. A reel that starts
         // with a blank needs one step fewer, because the flap already shows it.
@@ -537,7 +541,7 @@ int FlapDisplay::update() {
         flap.previous = flap.current;
         flap.current = flap.next;
         drawFlap(flap, {flap.previous, flap.current, 1});
-        landed += flap.deck == &large_ || flap.clearing || flap.stepsLeft > 0;
+        landed += flap.deck == &large_ || rowAudible_ || flap.clearing || flap.stepsLeft > 0;
         if (!flap.clearing && flap.stepsLeft > 0) {
             --flap.stepsLeft;
         }

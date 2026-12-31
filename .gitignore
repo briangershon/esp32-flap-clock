@@ -1,3 +1,4 @@
 /.pio/
 /dist/
 /src/wifi_config.local.h
+/src/weather_config.local.h
