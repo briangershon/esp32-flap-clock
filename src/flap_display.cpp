@@ -442,7 +442,10 @@ void FlapDisplay::playShow(const ClockFace& face) {
         const bool isLarge = index < largeCount;
         const size_t position = isLarge ? index : index - largeCount;
         flap.target = isLarge ? face.time[position] : face.date[position];
-        flap.stepsLeft = isLarge ? 14 + 3 * position : 16 + 2 * position;
+        // Spin from blank to the target and stop the first time it comes up. A reel that starts
+        // with a blank needs one step fewer, because the flap already shows it.
+        const char* found = strchr(flap.showReel, flap.target);
+        flap.stepsLeft = found ? found - flap.showReel + (flap.showReel[0] == ' ' ? 0 : 1) : 0;
         flap.clearing = true;
         if (!flap.moving) {  // A moving flap lands before it clears.
             startNextTurn(flap, now + index * showStagger);

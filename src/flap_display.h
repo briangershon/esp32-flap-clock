@@ -16,7 +16,8 @@ public:
     // Renders every flap image into PSRAM. Returns false if memory runs out.
     bool begin();
     void show(const ClockFace& face);
-    // Turns every flap to blank, then spins them all until they settle on the face.
+    // Turns every flap to blank, then spins each one forward until it first reaches its
+    // character on the face.
     void playShow(const ClockFace& face);
     bool showing() const;
     // Draws flaps that are moving. Returns how many audible flaps landed: the large ones,

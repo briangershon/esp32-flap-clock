@@ -2,7 +2,7 @@
 
 The CoreS3 SE shows the time on four large split flaps, with the date on smaller flaps below. The clock uses the 12-hour format. When the time changes, the flaps fold over and click as they land. Digits turn forward like the real mechanism, so 12:59 to 1:00 spins through several numbers.
 
-Hold the display for about a second to run a station-board show: every flap turns to blank, then they all spin and settle one by one on the current time and date. The show also runs at the top of every hour, day and night. Muting silences it but does not stop it.
+Hold the display for about a second to run a station-board show: every flap turns to blank, then they all start spinning, and each one stops when it reaches its part of the current time and date. The show also runs at the top of every hour, day and night. Muting silences it but does not stop it.
 
 Tap the display to mute or unmute all sounds. The change happens when you lift your finger. The setting is remembered after a restart, and the footer shows **Muted**.
 
