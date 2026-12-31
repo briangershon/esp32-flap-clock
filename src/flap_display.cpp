@@ -6,31 +6,133 @@ namespace {
 constexpr int supersample = 3;
 constexpr unsigned long flipDuration = 160;
 constexpr unsigned long flapStagger = 45;
-constexpr unsigned long showFlipDuration = 90;
+constexpr unsigned long showFlipDuration = 140;
+// While a flap spins, the next leaf drops before the last one lands. By then the last one must be
+// past level, so that each half shows only one leaf.
+constexpr unsigned long showReleaseInterval = 90;
 constexpr unsigned long showStagger = 25;
 constexpr unsigned long showPause = 500;
 constexpr int showSlowSteps = 3;  // The last flips of a show run at normal speed.
-constexpr int largeTop = 8;
-constexpr int smallTop = 162;
-constexpr int largeX[] = {5, 78, 172, 245};
+constexpr unsigned long settleDuration = 70;
+constexpr float rebound = 0.09f;  // Part of a full turn of the leaf.
+constexpr float perspective = 0.06f;  // Leaf length over viewing distance. Widens it into the well.
+constexpr int largeTop = 6;  // Positions are those of the cells.
+constexpr int smallTop = 161;
+constexpr int largeX[] = {4, 77, 171, 244};
 constexpr int separatorX = 160;
 
-uint16_t gray565(int level) {
-    return ((level >> 3) << 11) | ((level >> 2) << 5) | (level >> 3);
-}
+// Ordered dithering hides the steps between RGB565's few dark grays.
+constexpr uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 
-uint16_t shade(uint16_t color, int amount) {  // amount is 0 (black) to 256 (unchanged).
-    const int r = ((color >> 11) * amount) >> 8;
-    const int g = (((color >> 5) & 0x3f) * amount) >> 8;
-    const int b = ((color & 0x1f) * amount) >> 8;
+uint16_t dither565(int red, int green, int blue, int x, int y) {
+    const int threshold = bayer[y & 3][x & 3];
+    const int r = constrain(red + threshold / 2, 0, 255) >> 3;
+    const int g = constrain(green + threshold / 4, 0, 255) >> 2;
+    const int b = constrain(blue + threshold / 2, 0, 255) >> 3;
     return (r << 11) | (g << 5) | b;
 }
 
-bool outsideCorner(int x, int y, int width, int height, int radius) {
-    const int dx = max(max(radius - x, x - (width - 1 - radius)), 0);
-    const int dy = max(max(radius - y, y - (height - 1 - radius)), 0);
-    return dx * dx + dy * dy > radius * radius;
+uint16_t gray565(int level, int x, int y) {
+    return dither565(level, level, level, x, y);
 }
+
+// Scales by amount, from 0 (black) to 256 (unchanged). Rounding is dithered too: always rounding
+// down would tint shadows green, the channel with the finest steps.
+uint16_t shade(uint16_t color, int amount, int x, int y) {
+    const int rounding = 16 * bayer[y & 3][x & 3] + 8;
+    const int r = ((color >> 11) * amount + rounding) >> 8;
+    const int g = (((color >> 5) & 0x3f) * amount + rounding) >> 8;
+    const int b = ((color & 0x1f) * amount + rounding) >> 8;
+    return (r << 11) | (g << 5) | b;
+}
+
+uint16_t blend(uint16_t under, uint16_t over, int alpha) {  // alpha is 0 (under) to 255 (over).
+    const auto mix = [alpha](int from, int to) { return (from * (255 - alpha) + to * alpha + 127) / 255; };
+    return (mix(under >> 11, over >> 11) << 11) |
+           (mix((under >> 5) & 0x3f, (over >> 5) & 0x3f) << 5) | mix(under & 0x1f, over & 0x1f);
+}
+
+int grain(uint32_t x, uint32_t y, uint32_t seed) {  // Repeatable noise from -2 to 2.
+    uint32_t hash = x * 374761393u + y * 668265263u + seed * 2246822519u;
+    hash = (hash ^ (hash >> 13)) * 1274126177u;
+    return int((hash ^ (hash >> 16)) % 5) - 2;
+}
+
+uint16_t faceplate(int x, int y) {
+    int level = 40 - 18 * y / FlapDisplay::bottom + grain(x, y, 99) / 2;
+    if (y == FlapDisplay::top) {
+        level += 26;
+    } else if (y >= FlapDisplay::bottom - 2) {
+        level /= 2;
+    }
+    return gray565(level, x, y);
+}
+
+int cardCoverage(int x, int y, int width, int height, int radius) {  // 0 to 255.
+    constexpr int samples = 4;
+    int inside = 0;
+    for (int row = 0; row < samples; ++row) {
+        for (int column = 0; column < samples; ++column) {
+            const float px = x + (column + 0.5f) / samples;
+            const float py = y + (row + 0.5f) / samples;
+            const float dx = max(max(radius - px, px - (width - radius)), 0.0f);
+            const float dy = max(max(radius - py, py - (height - radius)), 0.0f);
+            inside += px > 0 && px < width && py > 0 && py < height && dx * dx + dy * dy <= radius * radius;
+        }
+    }
+    return inside * 255 / (samples * samples);
+}
+
+float fallProgress(unsigned long elapsed, unsigned long duration) {
+    const float t = min(1.0f, float(elapsed) / duration);
+    return 0.5f * t * (1 + t);  // Speeds up as the leaf falls.
+}
+
+// Draws one row of a card, stretched to the target width.
+void drawCardRow(uint16_t* to, int targetWidth, const uint16_t* from, const uint8_t* cover,
+                 int width, int light, int y) {
+    const uint32_t step = (uint32_t(width) << 16) / targetWidth;
+    uint32_t position = step / 2;
+    for (int x = 0; x < targetWidth; ++x, position += step) {
+        const int source = position >> 16;
+        const int alpha = cover[source];
+        if (!alpha) {
+            continue;
+        }
+        const uint16_t color = light < 256 ? shade(from[source], light, x, y) : from[source];
+        to[x] = alpha == 255 ? color : blend(to[x], color, alpha);
+    }
+}
+}
+
+void FlapDisplay::renderWell(Deck& deck) {
+    const int cellWidth = deck.cellWidth();
+    const int cellHeight = deck.cellHeight();
+    const int hinge = deck.above + deck.height / 2;
+    const int pinReach = deck.notchReach - 1;
+    const int stacked = deck.below - 1;  // The last row is the lip of the well.
+    for (int y = 0; y < cellHeight; ++y) {
+        for (int x = 0; x < cellWidth; ++x) {
+            uint16_t color = gray565(y == cellHeight - 1 ? 62 : 6, x, y);
+            // The edges of the cards behind, each lower and darker than the last.
+            for (int behind = stacked; behind > 0 && y > hinge && y < cellHeight - 1; --behind) {
+                const int alpha = cardCoverage(x - deck.side, y - deck.above - behind,
+                                               deck.width, deck.height, deck.radius());
+                color = blend(color, gray565(76 - 20 * behind, x, y), alpha);
+            }
+            const int fromSide = min(x, cellWidth - 1 - x);
+            const float fromAxis = (y + 0.5f - hinge) / pinReach;
+            if (fromSide < deck.side + deck.notchWidth) {
+                if (fabsf(fromAxis) < 1) {  // The axle is a metal cylinder lit from above.
+                    const float lit = max(0.0f, 1 - fabsf(fromAxis + 0.35f));
+                    color = gray565(34 + lroundf(150 * lit * lit), x, y);
+                } else if (abs(y - hinge) <= deck.notchReach) {
+                    color = gray565(4, x, y);
+                }
+            }
+            deck.well[y * cellWidth + x] = color;
+        }
+    }
 }
 
 bool FlapDisplay::renderDeck(Deck& deck, const lgfx::IFont& font, float scaleX, float scaleY,
@@ -38,10 +140,14 @@ bool FlapDisplay::renderDeck(Deck& deck, const lgfx::IFont& font, float scaleX, 
     const size_t area = deck.width * deck.height;
     const size_t count = strlen(deck.glyphs);
     deck.pixels = static_cast<uint16_t*>(ps_malloc(count * area * sizeof(uint16_t)));
+    deck.well = static_cast<uint16_t*>(
+        ps_malloc(deck.cellWidth() * deck.cellHeight() * sizeof(uint16_t)));
+    deck.cover = static_cast<uint8_t*>(malloc(area));
     M5Canvas mask;
     mask.setPsram(true);
     mask.setColorDepth(lgfx::grayscale_8bit);
-    if (!deck.pixels || !mask.createSprite(deck.width * supersample, deck.height * supersample)) {
+    if (!deck.pixels || !deck.well || !deck.cover ||
+        !mask.createSprite(deck.width * supersample, deck.height * supersample)) {
         return false;
     }
     mask.setFont(&font);
@@ -49,11 +155,20 @@ bool FlapDisplay::renderDeck(Deck& deck, const lgfx::IFont& font, float scaleX, 
     mask.setTextColor(TFT_WHITE);
     mask.setTextDatum(textdatum_t::baseline_center);
 
+    renderWell(deck);
+    const int half = deck.height / 2;
+    for (int y = 0; y < deck.height; ++y) {
+        const bool besideAxle = y >= half - deck.notchReach && y < half + deck.notchReach;
+        for (int x = 0; x < deck.width; ++x) {
+            const bool notch = besideAxle && min(x, deck.width - 1 - x) < deck.notchWidth;
+            deck.cover[y * deck.width + x] =
+                notch ? 0 : cardCoverage(x, y, deck.width, deck.height, deck.radius());
+        }
+    }
+
     const auto* coverage = static_cast<const uint8_t*>(mask.getBuffer());
     const int stride = mask.width();
     const int baseline = lroundf((deck.height + capHeight * scaleY) * supersample / 2);
-    const int half = deck.height / 2;
-    const int radius = deck.width / 11;
     uint16_t* out = deck.pixels;
     for (size_t index = 0; index < count; ++index) {
         const char text[2] = {deck.glyphs[index], '\0'};
@@ -62,23 +177,35 @@ bool FlapDisplay::renderDeck(Deck& deck, const lgfx::IFont& font, float scaleX, 
             mask.drawString(text, mask.width() / 2, baseline);
         }
         for (int y = 0; y < deck.height; ++y) {
-            // Each half is lit from above, with a dark gap at the hinge.
-            const int card = y < half ? 50 - 14 * y / half : 44 - 16 * (y - half) / half;
-            const bool hinge = y == half - 1 || y == half;
+            // Each half is a separate card, lit from above.
+            const bool upper = y < half;
+            const int row = upper ? y : y - half;
+            int card = (upper ? 60 : 54) - 20 * row / half;
+            int light = (upper ? 256 : 246) - 34 * row / half;  // For the ink, out of 256.
+            if (y == half - 1 || y == half) {  // The gap between the cards.
+                card = 3;
+                light = 8;
+            } else if (y == half - 2 || y == deck.height - 1) {  // Lower edges turn away from the light.
+                card = card * 5 / 8;
+                light = light * 3 / 4;
+            } else if (y == 0 || y == half + 1) {  // Upper edges catch it.
+                card += 12;
+            }
             for (int x = 0; x < deck.width; ++x) {
-                if (hinge || outsideCorner(x, y, deck.width, deck.height, radius)) {
-                    *out++ = 0;
-                    continue;
-                }
                 int sum = 0;
-                for (int row = 0; row < supersample; ++row) {
-                    const uint8_t* source = coverage + (y * supersample + row) * stride + x * supersample;
+                for (int sampleRow = 0; sampleRow < supersample; ++sampleRow) {
+                    const uint8_t* source =
+                        coverage + (y * supersample + sampleRow) * stride + x * supersample;
                     for (int column = 0; column < supersample; ++column) {
                         sum += source[column];
                     }
                 }
                 const int alpha = sum / (supersample * supersample);
-                *out++ = gray565(card + (240 - card) * alpha / 255);
+                const int speckle = grain(x, y, index);
+                const auto mix = [&](int ink) {
+                    return speckle + (card * (255 - alpha) + (ink * light >> 8) * alpha) / 255;
+                };
+                *out++ = dither565(mix(242), mix(236), mix(220), x, y);
             }
         }
     }
@@ -86,8 +213,8 @@ bool FlapDisplay::renderDeck(Deck& deck, const lgfx::IFont& font, float scaleX, 
 }
 
 bool FlapDisplay::begin() {
-    scratch_ = static_cast<uint16_t*>(malloc(large_.width * large_.height * sizeof(uint16_t)));
-    if (!scratch_ || !renderDeck(large_, fonts::DejaVu72, 1.5f, 1.85f, 52) ||
+    scratch_ = static_cast<uint16_t*>(malloc(large_.cellWidth() * large_.cellHeight() * sizeof(uint16_t)));
+    if (!scratch_ || !renderDeck(large_, fonts::DejaVu72, 1.42f, 1.85f, 52) ||
         !renderDeck(small_, fonts::FreeSansBold18pt7b, 0.72f, 1.1f, 25)) {
         return false;
     }
@@ -96,20 +223,24 @@ bool FlapDisplay::begin() {
     static constexpr const char* reels[] = {" 1", "0123456789", "012345", "0123456789"};
     for (size_t index = 0; index < largeCount; ++index) {
         flaps_[index] = {&large_, reels[index], reels[index], largeX[index], largeTop,
-                         ' ', ' ', ' ', false, 0, false, 0};
+                         ' ', ' ', ' ', ' ', false, 0, false, 0, false, ' ', 0, false, 0};
     }
     static constexpr const char* letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    int x = 29;
+    int x = 28;
     for (size_t index = 0; index < smallCount; ++index) {
         const char* showReel = index < 6 ? letters : index == 6 ? " 123" : "0123456789";
         flaps_[largeCount + index] = {&small_, nullptr, showReel, x, smallTop,
-                                      ' ', ' ', ' ', false, 0, false, 0};
-        x += small_.width + ((index == 2 || index == 5) ? 14 : 2);
+                                      ' ', ' ', ' ', ' ', false, 0, false, 0, false, ' ', 0, false, 0};
+        x += small_.cellWidth() + ((index == 2 || index == 5) ? 12 : 0);
     }
 
-    M5.Display.fillRect(0, top, M5.Display.width(), bottom - top, TFT_BLACK);
+    for (int y = top; y < bottom; ++y) {
+        drawFaceplate(0, y, M5.Display.width(), 1);
+    }
+    drawStud(separatorX, largeTop + large_.above + large_.height / 2 - 22);
+    drawStud(separatorX, largeTop + large_.above + large_.height / 2 + 22);
     for (const auto& flap : flaps_) {
-        drawFlap(flap, 0);
+        drawFlap(flap, {flap.current, flap.current, 0});
     }
     drawSeparator("");
     return true;
@@ -162,35 +293,110 @@ void FlapDisplay::startNextTurn(Flap& flap, unsigned long now) {
     }
 }
 
-void FlapDisplay::drawFlap(const Flap& flap, float progress) {
-    const int width = flap.deck->width;
-    const int height = flap.deck->height;
-    const int half = height / 2;
-    const size_t rowBytes = width * sizeof(uint16_t);
-    const uint16_t* before = glyphPixels(*flap.deck, flap.current);
-    const uint16_t* after = glyphPixels(*flap.deck, flap.next);
+void FlapDisplay::drawFlap(const Flap& flap, const Turn& upper, const Turn& lower) {
+    const Deck& deck = *flap.deck;
+    const int width = deck.width;
+    const int half = deck.height / 2;
+    const int cellWidth = deck.cellWidth();
+    memcpy(scratch_, deck.well, cellWidth * deck.cellHeight() * sizeof(uint16_t));
 
-    // Behind the moving leaf: the new top half and the old bottom half.
-    memcpy(scratch_, after, half * rowBytes);
-    memcpy(scratch_ + half * width, before + half * width, (height - half) * rowBytes);
+    float upperShadow = 0;  // How far the upper leaf's shadow reaches below the hinge.
+    for (const bool top : {true, false}) {
+        const Turn& turn = top ? upper : lower;
+        const float extent = cosf(turn.progress * float(M_PI));  // Positive above the hinge.
+        const float lift = sinf(turn.progress * float(M_PI));  // How far the leaf stands out.
+        const float shadow = 0.5f * half * lift;
+        const float blur = 1 + 0.35f * half * lift;
+        const bool hasLeaf = top == (extent >= 0);
+        const int leaf = hasLeaf
+            ? min(half, int(lroundf(fabsf(extent) * half / (1 - perspective * lift)))) : 0;
+        const auto drawRow = [&](const uint16_t* face, int source, int target, int widen, int light) {
+            const int sourceRow = top ? half - 1 - source : half + source;  // From distances to the hinge.
+            const int targetRow = top ? half - 1 - target : half + target;
+            drawCardRow(scratch_ + (deck.above + targetRow) * cellWidth + deck.side - widen,
+                        width + 2 * widen, face + sourceRow * width, deck.cover + sourceRow * width,
+                        width, light, targetRow);
+        };
+        const auto shadowed = [&](float reach, float softness, int distance) {
+            return 256 - lroundf(70 * constrain((reach - distance) / softness, 0.0f, 1.0f));
+        };
+        const auto widenAt = [&](float along) {  // along is 0 at the hinge and 1 at the free edge.
+            const float near = perspective * lift * along;
+            return min(deck.side, int(lroundf(width * near / (1 - near) / 2)));
+        };
 
-    const float extent = cosf(progress * float(M_PI));
-    const bool falling = extent >= 0;
-    const int leaf = lroundf(fabsf(extent) * half);
-    const int light = falling ? 110 + lroundf(146 * extent) : 256 - lroundf(90 * (1 + extent));
-    const uint16_t* source = falling ? before : after;
-    for (int distance = 0; distance < leaf; ++distance) {
-        const int offset = distance * half / leaf;  // Distance from the hinge on the full-size leaf.
-        const int sourceRow = falling ? half - 1 - offset : half + offset;
-        const int targetRow = falling ? half - 1 - distance : half + distance;
-        const uint16_t* from = source + sourceRow * width;
-        uint16_t* to = scratch_ + targetRow * width;
-        for (int x = 0; x < width; ++x) {
-            to[x] = shade(from[x], light);
+        // Behind the leaf: the top half of the new card, or the bottom half of the old one.
+        const uint16_t* behind = glyphPixels(deck, top ? turn.to : turn.from);
+        const float upperBlur = 1 + 0.7f * upperShadow;
+        for (int distance = leaf; distance < half; ++distance) {
+            const int light = top ? 256 - lroundf(65 * max(extent, 0.0f))
+                                  : min(shadowed(leaf + shadow, blur, distance),
+                                        shadowed(upperShadow, upperBlur, distance));
+            drawRow(behind, distance, distance, 0, light);
+        }
+
+        // The leaf: the front is the top of the old card and the back is the bottom of the new one.
+        const uint16_t* face = glyphPixels(deck, top ? turn.from : turn.to);
+        const int leafLight = 256 - lroundf((top ? 75 : 45) * (1 - fabsf(extent)));
+        for (int distance = 0; distance < leaf; ++distance) {
+            // Undo the perspective to find the distance from the hinge on the leaf itself.
+            const float along = distance / (fabsf(extent) * half + distance * perspective * lift);
+            const int light = top ? leafLight
+                                  : (leafLight * shadowed(upperShadow, upperBlur, distance)) >> 8;
+            drawRow(face, min(half - 1, int(along * half)), distance, widenAt(along), light);
+        }
+
+        // The thickness of the free edge, which is all that shows when the leaf is edge-on. It is no
+        // brighter than a card, because a light edge flickers as a white line when the flaps spin.
+        const int thickness = hasLeaf ? lroundf(lift * (width > 40 ? 2 : 1)) : 0;
+        const int inset = deck.side - widenAt(1) + deck.radius() / 2;
+        for (int distance = leaf; distance < min(half, leaf + thickness); ++distance) {
+            const int row = deck.above + (top ? half - 1 - distance : half + distance);
+            for (int x = inset; x < cellWidth - inset; ++x) {
+                scratch_[row * cellWidth + x] = gray565(30, x, row);
+            }
+        }
+        if (top && hasLeaf) {
+            upperShadow = shadow;
         }
     }
     M5.Display.setSwapBytes(true);
-    M5.Display.pushImage(flap.x, flap.y, width, height, scratch_);
+    M5.Display.pushImage(flap.x, flap.y, cellWidth, deck.cellHeight(), scratch_);
+}
+
+void FlapDisplay::drawFaceplate(int x, int y, int width, int height) {
+    for (int row = 0; row < height; ++row) {
+        for (int column = 0; column < width; ++column) {
+            scratch_[row * width + column] = faceplate(x + column, y + row);
+        }
+    }
+    M5.Display.setSwapBytes(true);
+    M5.Display.pushImage(x, y, width, height, scratch_);
+}
+
+void FlapDisplay::drawStud(int centerX, int centerY) {
+    constexpr int reach = 7;
+    constexpr int size = 2 * reach;
+    constexpr float radius = 4.5f;
+    for (int row = 0; row < size; ++row) {
+        for (int column = 0; column < size; ++column) {
+            const float dx = column + 0.5f - reach;
+            const float dy = row + 0.5f - reach;
+            const float distance = sqrtf(dx * dx + dy * dy);
+            const auto inside = [&](float edge) {
+                return int(255 * constrain(edge - distance + 0.5f, 0.0f, 1.0f));
+            };
+            const int x = centerX - reach + column;
+            const int y = centerY - reach + row;
+            // A dark seat around a domed, off-white stud lit from above.
+            const int level = 205 - lroundf(9 * dy + 2 * dx);
+            const uint16_t seat = blend(faceplate(x, y), gray565(8, x, y), inside(radius + 1.2f));
+            scratch_[row * size + column] =
+                blend(seat, dither565(level, level - 5, level - 18, x, y), inside(radius));
+        }
+    }
+    M5.Display.setSwapBytes(true);
+    M5.Display.pushImage(centerX - reach, centerY - reach, size, size, scratch_);
 }
 
 void FlapDisplay::drawSeparator(const char* period) {
@@ -199,15 +405,13 @@ void FlapDisplay::drawSeparator(const char* period) {
     }
     period_ = period;
     auto& display = M5.Display;
-    const int middle = largeTop + large_.height / 2;
-    display.fillCircle(separatorX, middle - 22, 4, TFT_LIGHTGREY);
-    display.fillCircle(separatorX, middle + 22, 4, TFT_LIGHTGREY);
-    display.fillRect(separatorX - 11, largeTop + large_.height - 18, 22, 18, TFT_BLACK);
+    const int cardBottom = largeTop + large_.above + large_.height;
+    drawFaceplate(separatorX - 11, cardBottom - 18, 22, 18);
     display.setFont(&fonts::Font2);
     display.setTextSize(1);
     display.setTextColor(TFT_LIGHTGREY);
     display.setTextDatum(textdatum_t::middle_center);
-    display.drawString(period, separatorX, largeTop + large_.height - 9);
+    display.drawString(period, separatorX, cardBottom - 9);
 }
 
 void FlapDisplay::show(const ClockFace& face) {
@@ -261,23 +465,55 @@ int FlapDisplay::update() {
     for (auto& flap : flaps_) {
         const unsigned long now = millis();
         if (!flap.moving || static_cast<long>(now - flap.startsAt) < 0) {
+            if (flap.settling) {
+                const float t = float(now - flap.landedAt) / settleDuration;
+                flap.settling = t < 1;
+                drawFlap(flap, {flap.previous, flap.current,
+                                flap.settling ? 1 - rebound * 4 * t * (1 - t) : 1});
+            }
             continue;
         }
-        const unsigned long elapsed = now - flap.startsAt;
+        flap.settling = false;
+        if (flap.trailing && now - flap.trailingStartsAt >= showFlipDuration) {
+            flap.trailing = false;
+            ++landed;
+        }
         const bool fast = !flap.clearing && flap.stepsLeft > showSlowSteps;
         const unsigned long duration = fast ? showFlipDuration : flipDuration;
+        // The slow flips wait for the last leaf to land, which brings the halves together.
+        const bool overlaps = fast && flap.stepsLeft - 1 > showSlowSteps;
+        if (overlaps && now - flap.startsAt >= showReleaseInterval) {
+            // The trailing leaf has landed by now, because it fell for one interval longer.
+            flap.trailing = now - flap.startsAt < showFlipDuration;
+            landed += !flap.trailing;
+            flap.trailingFrom = flap.current;
+            flap.trailingStartsAt = flap.startsAt;
+            flap.current = flap.next;
+            --flap.stepsLeft;
+            startNextTurn(flap, now);
+        }
+        const unsigned long elapsed = now - flap.startsAt;
         if (elapsed < duration) {
-            const float t = float(elapsed) / duration;
-            drawFlap(flap, 0.5f * t * (1 + t));  // Speeds up as the leaf falls.
+            const Turn turn{flap.current, flap.next, fallProgress(elapsed, duration)};
+            if (flap.trailing) {
+                drawFlap(flap, turn, {flap.trailingFrom, flap.current,
+                                      fallProgress(now - flap.trailingStartsAt, showFlipDuration)});
+            } else {
+                drawFlap(flap, turn);
+            }
             continue;
         }
+        flap.previous = flap.current;
         flap.current = flap.next;
-        drawFlap(flap, 0);
+        drawFlap(flap, {flap.previous, flap.current, 1});
         landed += flap.deck == &large_ || flap.clearing || flap.stepsLeft > 0;
         if (!flap.clearing && flap.stepsLeft > 0) {
             --flap.stepsLeft;
         }
         startNextTurn(flap, now);
+        // A flap that turns again right away has no time to rebound.
+        flap.settling = !flap.moving || static_cast<long>(flap.startsAt - now) > 0;
+        flap.landedAt = now;
     }
     return landed;
 }
