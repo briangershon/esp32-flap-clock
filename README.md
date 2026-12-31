@@ -1,0 +1,65 @@
+# M5Stack CoreS3 Split-Flap Clock
+
+The CoreS3 SE shows the time on four large split flaps, with the date on smaller flaps below. The clock uses the 12-hour format. When the time changes, the flaps fold over and click as they land. Digits turn forward like the real mechanism, so 12:59 to 1:00 spins through several numbers.
+
+Hold the display for about a second to run a station-board show: every flap turns to blank, then they all spin and settle one by one on the current time and date. The show also runs at the top of every hour, day and night. Muting silences it but does not stop it.
+
+Tap the display to mute or unmute all sounds. The change happens when you lift your finger. The setting is remembered after a restart, and the footer shows **Muted**.
+
+## Setting the time
+
+The clock gets the time over Wi-Fi and saves it to its built-in real-time clock. Wi-Fi turns on only to set the time, at first start and then about once a day, and turns off afterward. After a restart or sleep, the saved time appears without waiting for Wi-Fi. Until the time has been set, the flaps stay blank and the footer shows the reason.
+
+## Battery power
+
+On battery power, the display dims to half its normal brightness and the footer shows the battery percentage, updated every five seconds. Normal brightness returns with USB power. A CoreS3 SE without a battery shows **No battery**.
+
+After 10 continuous minutes on battery, the clock plays a short descending chime, unless muted, and enters deep sleep. Tap the screen or press Reset to wake it. The touch that wakes the clock does not change the mute setting or start the show.
+
+## Home Wi-Fi configuration
+
+Create `src/wifi_config.local.h` with the name and password of your home network. The CoreS3 SE connects over 2.4 GHz.
+
+```cpp
+#pragma once
+
+constexpr char wifiSsid[] = "Your Wi-Fi name";
+constexpr char wifiPassword[] = "Your Wi-Fi password";
+```
+
+Git ignores this file. Keep the configured firmware image private because it contains the credentials. A build without the file shows **Wi-Fi not configured** and blank flaps unless the clock was set earlier.
+
+## Time zone
+
+The clock uses US Pacific time and adjusts for daylight saving automatically. To change it, edit `timeZone` in `src/time_sync.cpp`. The value is a POSIX time zone string, such as `EST5EDT,M3.2.0,M11.1.0` for US Eastern time.
+
+## Build
+
+Start Docker on your Mac and run this from the project directory.
+
+```sh
+make build
+```
+
+PlatformIO and the compiler run inside Docker. The first build downloads the toolchain and libraries. Later builds reuse the Docker cache and PlatformIO packages. The flash image is written to `dist/cores3-hello-world.bin`.
+
+## Upload
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) on macOS if needed. Connect the CoreS3 with a USB-C data cable and run:
+
+```sh
+make upload
+```
+
+The command runs Espressif's `esptool` locally on macOS. It flashes the merged image starting at `0x0`, replacing the current firmware and potentially overwriting settings within the image's address range.
+
+If the port is missing or the automatic reset fails, hold the side Reset button until the green LED lights. Release the button and rerun `make upload`.
+
+When multiple USB modem ports are present, use the port reported by macOS for the CoreS3:
+
+```sh
+ls /dev/cu.usbmodem*
+make upload PORT=/dev/cu.usbmodem1234
+```
+
+If the board stays in download mode, briefly press Reset after the upload completes.

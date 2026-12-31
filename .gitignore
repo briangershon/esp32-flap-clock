@@ -1,0 +1,3 @@
+/.pio/
+/dist/
+/src/wifi_config.local.h
