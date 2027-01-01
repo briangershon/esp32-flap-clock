@@ -12,7 +12,7 @@ build:
 
 upload:
 	@set -eu; \
-	image=dist/cores3-hello-world.bin; \
+	image=dist/esp32-flap-clock.bin; \
 	if [ ! -s "$$image" ]; then \
 		printf '%s\n' 'Firmware image missing. Run make build first.' >&2; \
 		exit 1; \

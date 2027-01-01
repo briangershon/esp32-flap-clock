@@ -5,7 +5,10 @@
 
 #include "click_sound.h"
 #include "flap_display.h"
+#include "messages.h"
 #include "time_sync.h"
+#include "weather.h"
+#include "wifi_link.h"
 
 namespace {
 constexpr int footerHeight = 10; // Eight-pixel font with one pixel of padding above and below.
@@ -16,23 +19,53 @@ constexpr unsigned long batteryRefreshInterval = 5000;
 constexpr unsigned long batterySleepInterval = 10 * 60 * 1000UL;
 constexpr unsigned long touchDebounceInterval = 60;
 constexpr unsigned long touchHoldInterval = 800;
+constexpr int quietStartHour = 22; // Local time. Quiet hours are dim and silent, with no hourly show.
+constexpr int quietEndHour = 7;
+constexpr int weatherStartSecond = 30; // The weather shows for part of each minute.
+constexpr int weatherEndSecond = 40;
 constexpr int maxClicksPerUpdate = 2; // More would cut off clicks that are still playing.
 FlapDisplay flapDisplay;
 Preferences clockPreferences;
 String batteryLabel;
 const char* displayedStatus = "";
 time_t displayedMinute = -1;
+ClockFace displayedFace{};
+uint32_t displayedMessage = 0;
 unsigned long lastPowerPoll = 0;
 unsigned long lastBatteryRead = 0;
 unsigned long batteryStartedAt = 0;
 unsigned long touchStartedAt = 0;
 uint8_t normalBrightness = 0;
+uint8_t currentBrightness = 0;
 bool batteryMode = false;
 bool ignoreWakeTouch = false;
 bool touchActive = false;
 bool touchHandled = false;
 bool displayReady = false;
 bool muted = false;
+
+bool isQuiet() {
+    if (!timeIsValid()) {
+        return false;
+    }
+    const time_t now = time(nullptr);
+    tm local;
+    localtime_r(&now, &local);
+    return local.tm_hour >= quietStartHour || local.tm_hour < quietEndHour;
+}
+
+bool soundAllowed() {
+    return !muted && !isQuiet();
+}
+
+void updateBrightness() {
+    const uint8_t level = isQuiet() ? normalBrightness / 6
+                                    : batteryMode ? normalBrightness / 2 : normalBrightness;
+    if (level != currentBrightness) {
+        currentBrightness = level;
+        M5.Display.setBrightness(level);
+    }
+}
 
 void drawFooter() {
     auto& display = M5.Display;
@@ -85,7 +118,6 @@ bool refreshPowerStatus() {
         if (batteryMode) {
             batteryStartedAt = now;
         }
-        M5.Display.setBrightness(batteryMode ? normalBrightness / 2 : normalBrightness);
     }
 
     String label;
@@ -109,7 +141,7 @@ bool refreshPowerStatus() {
 void playPowerDownSound() {
     constexpr unsigned long playbackTimeout = 500;
     constexpr unsigned long audioDrainTime = 100;
-    if (muted || !M5.Speaker.tone(850, 90, toneChannel)) {
+    if (!soundAllowed() || !M5.Speaker.tone(850, 90, toneChannel)) {
         return;
     }
     M5.Speaker.tone(425, 140, toneChannel, false);
@@ -126,7 +158,7 @@ void toggleMute() {
     muted = !muted;
     if (muted) {
         M5.Speaker.stop();
-    } else {
+    } else if (soundAllowed()) {
         playClick();
     }
     if (!clockPreferences.putBool("muted", muted)) {
@@ -150,23 +182,29 @@ ClockFace clockFace(time_t now) {
     localtime_r(&now, &local);
     const int hour = local.tm_hour % 12 ? local.tm_hour % 12 : 12;
     char text[32];
-    strftime(text, sizeof(text), "%a%b%e", &local);
+    strftime(text, sizeof(text), "%a %b %e", &local);
 
     ClockFace face{};
     face.time[0] = hour >= 10 ? '1' : ' ';
     face.time[1] = '0' + hour % 10;
     face.time[2] = '0' + local.tm_min / 10;
     face.time[3] = '0' + local.tm_min % 10;
-    for (size_t index = 0; index < sizeof(face.date); ++index) {
-        face.date[index] = toupper(text[index]);
+    for (size_t index = 0; index < rowLength; ++index) {
+        face.row[index] = toupper(text[index]);
     }
     face.pm = local.tm_hour >= 12;
     return face;
 }
 
+void centerInRow(ClockFace& face, const char* text) {
+    const size_t length = min(strlen(text), rowLength);
+    memset(face.row, ' ', rowLength);
+    memcpy(face.row + (rowLength - length) / 2, text, length);
+}
+
 void startShow() {
     if (displayReady && timeIsValid() && !flapDisplay.showing()) {
-        flapDisplay.playShow(clockFace(time(nullptr)));
+        flapDisplay.playShow(clockFace(time(nullptr)), true);
     }
 }
 
@@ -206,20 +244,34 @@ void updateClock() {
     }
     if (timeIsValid()) {
         const time_t now = time(nullptr);
-        if (now / 60 != displayedMinute) {
-            const bool firstFace = displayedMinute == -1;
-            displayedMinute = now / 60;
-            const ClockFace face = clockFace(now);
-            const bool onTheHour = face.time[2] == '0' && face.time[3] == '0';
-            if (onTheHour && !firstFace && !flapDisplay.showing()) {
-                flapDisplay.playShow(face);
-            } else {
-                flapDisplay.show(face);
+        const bool newMinute = now / 60 != displayedMinute;
+        const bool firstFace = displayedMinute == -1;
+        displayedMinute = now / 60;
+        ClockFace face = clockFace(now);
+        const bool onTheHour = face.time[2] == '0' && face.time[3] == '0';
+        if (newMinute && (firstFace || onTheHour) && !isQuiet() && !flapDisplay.showing()) {
+            flapDisplay.playShow(face);
+            displayedFace = face;
+        } else {
+            bool messageArrived = false;
+            if (!flapDisplay.showing()) {  // Shows can only spin to a date.
+                const int second = now % 60;
+                if (const char* message = currentMessage()) {
+                    centerInRow(face, message);
+                    messageArrived = messageId() != displayedMessage;
+                    displayedMessage = messageId();
+                } else if (weatherText() && second >= weatherStartSecond && second < weatherEndSecond) {
+                    centerInRow(face, weatherText());
+                }
+            }
+            if (memcmp(&face, &displayedFace, sizeof(face)) != 0) {
+                flapDisplay.show(face, messageArrived);
+                displayedFace = face;
             }
         }
     }
     for (int clicks = min(flapDisplay.update(), maxClicksPerUpdate); clicks > 0; --clicks) {
-        if (!muted) {
+        if (soundAllowed()) {
             playClick();
         }
     }
@@ -237,22 +289,24 @@ void setup() {
         Serial.println("Could not open clock preferences");
     }
     normalBrightness = M5.Display.getBrightness();
+    currentBrightness = normalBrightness;
     M5.Display.setRotation(0); // Native 320 x 240 landscape orientation.
     M5.Display.fillScreen(TFT_BLACK);
     refreshPowerStatus();
+    beginTimeSync(); // Quiet hours depend on the time.
+    updateBrightness();
 
     // Clicks are short, so they need a higher volume than the tones.
     M5.Speaker.setVolume(96);
     M5.Speaker.setChannelVolume(toneChannel, 128);
     beginClickSound();
-    if (!muted) {
+    if (soundAllowed()) {
         M5.Speaker.tone(1000, 120, toneChannel);
     }
     displayReady = flapDisplay.begin();
     if (!displayReady) {
         Serial.println("Not enough memory for the flaps");
     }
-    beginTimeSync();
     displayedStatus = timeSyncStatus();
     drawFooter();
     touchStartedAt = millis();
@@ -274,6 +328,10 @@ void loop() {
     }
     updateTouch();
     updateTimeSync();
+    updateWifi();
+    updateMessages();
+    updateWeather(!batteryMode);
+    updateBrightness();
     updateClock();
     delay(5);
 }

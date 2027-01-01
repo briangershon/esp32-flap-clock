@@ -6,7 +6,7 @@ pio run -e m5stack-cores3
 build_dir=.pio/build/m5stack-cores3
 packages_dir="${PLATFORMIO_CORE_DIR:?}/packages"
 mkdir -p dist
-image=$(mktemp dist/.cores3-hello-world.XXXXXX)
+image=$(mktemp dist/.esp32-flap-clock.XXXXXX)
 trap 'rm -f "$image"' EXIT
 
 # Match the Arduino upload layout and effective flash settings in espressif32 6.12.0.
@@ -18,5 +18,5 @@ python "$packages_dir/tool-esptoolpy/esptool.py" --chip esp32s3 merge_bin \
     0xe000 "$packages_dir/framework-arduinoespressif32/tools/partitions/boot_app0.bin" \
     0x10000 "$build_dir/firmware.bin"
 
-mv -f "$image" dist/cores3-hello-world.bin
-printf 'Flash image: %s\n' dist/cores3-hello-world.bin
+mv -f "$image" dist/esp32-flap-clock.bin
+printf 'Flash image: %s\n' dist/esp32-flap-clock.bin
