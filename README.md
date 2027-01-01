@@ -1,5 +1,7 @@
 # M5Stack CoreS3 Split-Flap Clock
 
+<img src="split-flap-clock.jpg" alt="Split-flap clock showing 7:44 PM and THU DEC 31" width="400">
+
 The CoreS3 SE shows the time on four large split flaps, with the date on smaller flaps below. The clock uses the 12-hour format. When the time changes, the flaps fold over and click as they land. Digits turn forward like the real mechanism, so 12:59 to 1:00 spins through several numbers.
 
 Hold the display for about a second to run a station-board show: every flap turns to blank, then spins through its whole reel to the last character, such as 9 or Z. The flaps then turn to blank again and start spinning, and each one stops when it reaches its part of the current time and date. The show also runs at the top of every hour and when the time first appears after a restart or sleep, except during quiet hours. Those shows skip the first spin through the whole reel. Muting silences it but does not stop it.
