@@ -328,8 +328,7 @@ void loop() {
     }
     updateTouch();
     updateTimeSync();
-    // On battery, Wi-Fi runs only to set the time. A weather request finishes before it turns off.
-    updateWifi(!batteryMode || timeSyncNeedsWifi() || weatherIsLoading());
+    updateWifi();
     updateMessages();
     updateWeather(!batteryMode);
     updateBrightness();

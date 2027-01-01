@@ -136,10 +136,6 @@ void updateWeather(bool allowed) {
     }
 }
 
-bool weatherIsLoading() {
-    return loading;
-}
-
 const char* weatherText() {
     return latest.text[0] ? latest.text : nullptr;
 }

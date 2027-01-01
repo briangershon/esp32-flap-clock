@@ -23,17 +23,8 @@ bool wifiConnected() {
     return running && WiFi.isConnected();
 }
 
-void updateWifi(bool wanted) {
+void updateWifi() {
     if (!wifiConfigured()) {
-        return;
-    }
-    if (!wanted) {
-        if (running) {
-            running = false;
-            WiFi.disconnect(true);
-            WiFi.mode(WIFI_OFF);
-            Serial.println("Wi-Fi off");
-        }
         return;
     }
     const unsigned long now = millis();

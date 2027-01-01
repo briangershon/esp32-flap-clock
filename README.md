@@ -12,7 +12,7 @@ From 10 PM to 7 AM, the display dims, all sounds stop and the hourly show does n
 
 ## Messages
 
-While the clock has USB power and Wi-Fi, other devices on your home network can show a message on the small flaps:
+While the clock is awake and connected to Wi-Fi, on USB or battery power, other devices on your home network can show a message on the small flaps:
 
 ```sh
 curl -4 -d text=LAUNDRY -d seconds=20 http://flapclock.local/message
@@ -54,13 +54,13 @@ On USB power, the clock gets the weather from [Open-Meteo](https://open-meteo.co
 
 ## Setting the time
 
-The clock gets the time over Wi-Fi and saves it to its built-in real-time clock. It does this at first start and then about once a day. On USB power, Wi-Fi stays on for messages and weather. On battery power, it turns on only to set the time. After a restart or sleep, the saved time appears without waiting for Wi-Fi. Until the time has been set, the flaps stay blank and the footer shows the reason.
+The clock gets the time over Wi-Fi and saves it to its built-in real-time clock. It does this at first start and then about once a day. Wi-Fi stays on while the clock is awake so that it can receive messages. After a restart or sleep, the saved time appears without waiting for Wi-Fi. Until the time has been set, the flaps stay blank and the footer shows the reason.
 
 ## Battery power
 
-On battery power, the display dims to half its normal brightness and the footer shows the battery percentage, updated every five seconds. Normal brightness returns with USB power. A CoreS3 SE without a battery shows **No battery**.
+On battery power, the display dims to half its normal brightness and the footer shows the battery percentage, updated every five seconds. Normal brightness returns with USB power. Wi-Fi stays on for messages, which uses more battery. A CoreS3 SE without a battery shows **No battery**.
 
-After 10 continuous minutes on battery, the clock plays a short descending chime, unless muted, and enters deep sleep. Tap the screen or press Reset to wake it. The touch that wakes the clock does not change the mute setting or start the show.
+After 10 continuous minutes on battery, the clock plays a short descending chime, unless muted, and enters deep sleep. Messages cannot arrive during deep sleep. Tap the screen or press Reset to wake it. The touch that wakes the clock does not change the mute setting or start the show.
 
 ## Home Wi-Fi configuration
 

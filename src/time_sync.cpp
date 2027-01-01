@@ -101,10 +101,6 @@ void updateTimeSync() {
     }
 }
 
-bool timeSyncNeedsWifi() {
-    return phase != Phase::idle;
-}
-
 bool timeIsValid() {
     return valid;
 }
