@@ -89,7 +89,7 @@ Start Docker on your Mac and run this from the project directory.
 make build
 ```
 
-PlatformIO and the compiler run inside Docker. The first build downloads the toolchain and libraries. Later builds reuse the Docker cache and PlatformIO packages. The flash image is written to `dist/cores3-hello-world.bin`.
+PlatformIO and the compiler run inside Docker. The first build downloads the toolchain and libraries. Later builds reuse the Docker cache and PlatformIO packages. The flash image is written to `dist/esp32-flap-clock.bin`.
 
 ## Upload
 
